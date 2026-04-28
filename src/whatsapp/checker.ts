@@ -165,6 +165,10 @@ export class NumberChecker {
     };
   }
 
+  getResults(): CheckResult[] {
+    return [...this.results];
+  }
+
   private log(msg: string): void {
     this.onLog?.(msg);
   }

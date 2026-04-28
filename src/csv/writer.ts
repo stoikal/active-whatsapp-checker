@@ -7,26 +7,28 @@ export class CSVWriter {
   private filePath: string;
   private stream: fs.WriteStream | null = null;
   private stringifier: ReturnType<typeof stringify> | null = null;
-  private headerWritten = false;
   private headers: string[] = [];
 
-  constructor(outputDir: string, inputFileName: string) {
-    const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-    const baseName = path.basename(inputFileName, '.csv');
-    this.filePath = path.join(outputDir, `${baseName}_result_${timestamp}.csv`);
+  constructor(outputDir: string, inputFileName: string, customPath?: string) {
+    if (customPath) {
+      this.filePath = customPath;
+    } else {
+      const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const baseName = path.basename(inputFileName, '.csv');
+      this.filePath = path.join(outputDir, `${baseName}_result_${timestamp}.csv`);
+    }
   }
 
-  async init(headers: string[]): Promise<void> {
+  async init(headers: string[], append = false): Promise<void> {
     this.headers = [...headers, 'status', 'jid', 'detail', 'checked_at'];
-    this.stream = fs.createWriteStream(this.filePath, { flags: 'w' });
+    this.stream = fs.createWriteStream(this.filePath, { flags: append ? 'a' : 'w' });
 
     this.stringifier = stringify({
-      header: true,
+      header: !append,
       columns: this.headers,
     });
 
     this.stringifier.pipe(this.stream);
-    this.headerWritten = true;
 
     await new Promise<void>((resolve, reject) => {
       this.stream!.on('open', () => resolve());

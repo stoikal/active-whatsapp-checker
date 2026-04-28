@@ -24,7 +24,7 @@ export class Dashboard {
       tags: true,
       align: 'center',
       valign: 'middle',
-      style: { bg: 'blue', fg: 'white' },
+      style: { bg: 'black', fg: 'white' },
       content: '{bold}WhatsApp Number Checker — Connecting...{/}',
     });
 
@@ -47,8 +47,8 @@ export class Dashboard {
       height: '63%',
       border: { type: 'line' },
       style: {
-        border: { fg: 'cyan' },
-        selected: { bg: 'blue', fg: 'white' },
+        border: { fg: 'green' },
+        selected: { bg: 'grey', fg: 'white' },
       },
       label: ' Results ',
       keys: true,

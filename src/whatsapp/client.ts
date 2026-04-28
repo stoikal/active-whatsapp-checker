@@ -3,17 +3,14 @@ import {
   useMultiFileAuthState,
   DisconnectReason,
   type WASocket,
-  type BufferJSON,
   fetchLatestBaileysVersion,
 } from '@whiskeysockets/baileys';
 import { Boom } from '@hapi/boom';
-import * as fs from 'fs';
 import * as path from 'path';
 
 export type ConnectionStatus =
   | 'disconnected'
   | 'connecting'
-  | 'connected'
   | 'waiting_for_scan'
   | 'logged_in';
 
@@ -30,58 +27,83 @@ export class WhatsAppClient {
   private status: ConnectionStatus = 'disconnected';
   private events: WhatsAppClientEvents;
   private reconnectAttempts = 0;
-  private maxReconnectAttempts = 5;
+  private maxReconnectAttempts = 10;
+  private isShuttingDown = false;
 
   constructor(events: WhatsAppClientEvents) {
     this.events = events;
   }
 
   async connect(): Promise<void> {
+    if (this.isShuttingDown) return;
     this.setStatus('connecting');
-    const { version } = await fetchLatestBaileysVersion();
 
-    const { state, saveCreds } = await useMultiFileAuthState(AUTH_FOLDER);
+    try {
+      const { version } = await fetchLatestBaileysVersion();
+      const { state, saveCreds } = await useMultiFileAuthState(AUTH_FOLDER);
 
-    this.sock = makeWASocket({
-      version,
-      auth: state,
-      printQRInTerminal: false,
-      logger: require('pino')({ level: 'silent' }),
-      markOnlineOnConnect: false,
-      syncFullHistory: false,
-    });
+      const sock = makeWASocket({
+        version,
+        auth: state,
+        printQRInTerminal: false,
+        logger: require('pino')({ level: 'silent' }),
+        markOnlineOnConnect: false,
+        syncFullHistory: false,
+      });
 
-    this.sock.ev.on('creds.update', saveCreds);
+      this.sock = sock;
 
-    this.sock.ev.on('connection.update', (update) => {
-      const { connection, lastDisconnect, qr } = update;
+      sock.ev.on('creds.update', saveCreds);
 
-      if (qr) {
-        this.setStatus('waiting_for_scan');
-        this.events.onQR(qr);
-      }
+      sock.ev.on('connection.update', (update) => {
+        const { connection, lastDisconnect, qr } = update;
 
-      if (connection === 'close') {
-        const statusCode = (lastDisconnect?.error as Boom)?.output?.statusCode;
-        const shouldReconnect =
-          statusCode !== DisconnectReason.loggedOut &&
-          this.reconnectAttempts < this.maxReconnectAttempts;
-
-        if (shouldReconnect) {
-          this.reconnectAttempts++;
-          this.setStatus('connecting');
-          setTimeout(() => this.connect(), Math.min(this.reconnectAttempts * 2000, 10000));
-        } else {
-          this.setStatus('disconnected');
-          this.events.onConnectionLost(
-            statusCode === DisconnectReason.loggedOut ? 'logged_out' : 'connection_lost'
-          );
+        if (qr) {
+          this.setStatus('waiting_for_scan');
+          this.events.onQR(qr);
         }
-      } else if (connection === 'open') {
-        this.reconnectAttempts = 0;
-        this.setStatus('logged_in');
+
+        if (connection === 'open') {
+          this.reconnectAttempts = 0;
+          this.setStatus('logged_in');
+        }
+
+        if (connection === 'close') {
+          if (this.isShuttingDown) return;
+
+          const statusCode = (lastDisconnect?.error as Boom)?.output?.statusCode;
+
+          if (statusCode === DisconnectReason.loggedOut) {
+            this.setStatus('disconnected');
+            this.events.onConnectionLost('logged_out');
+            return;
+          }
+
+          this.reconnectAttempts++;
+          const delay = Math.min(this.reconnectAttempts * 1000, 5000);
+
+          if (this.reconnectAttempts <= this.maxReconnectAttempts) {
+            this.setStatus('connecting');
+            setTimeout(() => this.connect(), delay);
+          } else {
+            this.setStatus('disconnected');
+            this.events.onConnectionLost('connection_lost');
+          }
+        }
+      });
+    } catch (err: any) {
+      if (this.isShuttingDown) return;
+
+      this.reconnectAttempts++;
+      if (this.reconnectAttempts <= this.maxReconnectAttempts) {
+        const delay = Math.min(this.reconnectAttempts * 2000, 10000);
+        this.setStatus('connecting');
+        setTimeout(() => this.connect(), delay);
+      } else {
+        this.setStatus('disconnected');
+        this.events.onConnectionLost(`connection_error: ${err?.message ?? String(err)}`);
       }
-    });
+    }
   }
 
   async checkNumber(phone: string): Promise<{ exists: boolean; jid: string }> {
@@ -113,13 +135,10 @@ export class WhatsAppClient {
     return this.status;
   }
 
-  getSocket(): WASocket | null {
-    return this.sock;
-  }
-
-  async disconnect(): Promise<void> {
+  disconnect(): void {
+    this.isShuttingDown = true;
     if (this.sock) {
-      await this.sock.logout();
+      this.sock.end(undefined);
       this.sock = null;
     }
     this.setStatus('disconnected');

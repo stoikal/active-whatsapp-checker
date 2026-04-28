@@ -1,10 +1,12 @@
 import * as path from 'path';
+import * as fs from 'fs';
 import { WhatsAppClient, type ConnectionStatus } from './whatsapp/client';
 import { NumberChecker, type CheckResult } from './whatsapp/checker';
 import { CSVReader, type ParsedRow } from './csv/reader';
 import { CSVWriter } from './csv/writer';
 import { normalizePhone } from './utils/phone';
 import { App, type AppStatus } from './tui/app';
+import { saveProgress, loadProgress, clearProgress, type Progress } from './csv/progress';
 
 const INPUT_DIR = path.resolve(process.cwd(), 'input');
 const OUTPUT_DIR = path.resolve(process.cwd(), 'output');
@@ -13,6 +15,8 @@ async function main() {
   let checker: NumberChecker | null = null;
   let writer: CSVWriter | null = null;
   let client: WhatsAppClient;
+  let currentProgress: Progress | null = null;
+  let currentInputFile = '';
 
   const app = new App({
     onStart: async (filePath: string) => {
@@ -90,6 +94,7 @@ async function main() {
   async function startChecking(filePath: string): Promise<void> {
     try {
       app.log(`Loading ${path.basename(filePath)}...`);
+      currentInputFile = filePath;
       const rows: ParsedRow[] = await new CSVReader(filePath).read();
 
       if (rows.length === 0) {
@@ -97,7 +102,7 @@ async function main() {
         return;
       }
 
-      const phones: string[] = [];
+      const allPhones: string[] = [];
       const normalizedMap = new Map<string, ParsedRow>();
 
       for (const row of rows) {
@@ -106,43 +111,89 @@ async function main() {
           app.addResult(row.phone, 'error', norm.error, '');
           continue;
         }
-        phones.push(norm.phone);
+        allPhones.push(norm.phone);
         normalizedMap.set(norm.phone, row);
       }
 
-      if (phones.length === 0) {
+      if (allPhones.length === 0) {
         app.log('{red-fg}No valid phone numbers found{/}');
         return;
       }
 
       const headers = Object.keys(rows[0].raw);
-      writer = new CSVWriter(OUTPUT_DIR, path.basename(filePath));
-      await writer.init(headers);
+      const progress = loadProgress(filePath);
+      const checkedSet = new Set<string>(progress?.checkedPhones ?? []);
+      let active = progress?.active ?? 0;
+      let inactive = progress?.inactive ?? 0;
+      let errors = progress?.errors ?? 0;
+      let outputPath: string;
 
-      app.updateStats({ total: phones.length, active: 0, inactive: 0, errors: 0, checked: 0 });
+      if (progress) {
+        app.log(`{yellow-fg}Resuming — ${checkedSet.size} already checked, ${allPhones.length - checkedSet.size} remaining{/}`);
+        outputPath = progress.outputFile;
+        writer = new CSVWriter(OUTPUT_DIR, path.basename(filePath), progress.outputFile);
+        await writer.init(headers, true);
+      } else {
+        writer = new CSVWriter(OUTPUT_DIR, path.basename(filePath));
+        await writer.init(headers);
+        outputPath = writer.getFilePath();
+      }
+
+      const phones = allPhones.filter(p => !checkedSet.has(p));
+      const total = allPhones.length;
+      let checked = checkedSet.size;
+
+      currentProgress = {
+        inputFile: filePath,
+        outputFile: outputPath,
+        checkedPhones: [...checkedSet],
+        active,
+        inactive,
+        errors,
+        total,
+      };
+
+      app.updateStats({ total, active, inactive, errors, checked });
+      app.updateProgress(checked, total);
       app.setStatus('checking');
 
-      let active = 0;
-      let inactive = 0;
-      let errors = 0;
-      let checked = 0;
+      if (phones.length === 0) {
+        app.log('{green-fg}All numbers already checked!{/}');
+        await writer.end();
+        app.log(`{green-fg}Results: ${outputPath}{/}`);
+        app.setStatus('done');
+        clearProgress(filePath);
+        return;
+      }
 
       checker = new NumberChecker(client);
 
       checker.onResult = (result: CheckResult) => {
         checked++;
+        checkedSet.add(result.phone);
         if (result.status === 'active') active++;
         else if (result.status === 'inactive') inactive++;
         else errors++;
 
-        app.updateStats({ total: phones.length, active, inactive, errors, checked });
-        app.updateProgress(checked, phones.length);
+        app.updateStats({ total, active, inactive, errors, checked });
+        app.updateProgress(checked, total);
         app.addResult(result.phone, result.status, result.detail, result.jid);
 
         const originalRow = normalizedMap.get(result.phone);
         if (originalRow && writer) {
           writer.writeRow(originalRow.raw, result);
         }
+
+        currentProgress = {
+          inputFile: filePath,
+          outputFile: outputPath,
+          checkedPhones: [...checkedSet],
+          active,
+          inactive,
+          errors,
+          total,
+        };
+        saveProgress(currentProgress);
       };
 
       checker.onLog = (msg: string) => {
@@ -151,22 +202,30 @@ async function main() {
 
       await checker.checkAll(phones);
 
-      const outputPath = await writer.end();
+      await writer.end();
       app.log(`{green-fg}Done! Results saved to ${outputPath}{/}`);
       app.setStatus('done');
+      clearProgress(filePath);
+      currentProgress = null;
     } catch (err: any) {
       app.log(`{red-fg}Error: ${err.message}{/}`);
       app.setStatus('done');
     }
   }
 
-  async function gracefulShutdown(): Promise<void> {
-    app.log('{yellow-fg}Shutting down...{/}');
+  function gracefulShutdown(): void {
+    app.log('{yellow-fg}Shutting down... Progress saved.{/}');
     checker?.stop();
-    if (writer) {
-      await writer.end();
+
+    if (currentProgress) {
+      saveProgress(currentProgress);
+      app.log(`{yellow-fg}Progress: ${currentProgress.checkedPhones.length}/${currentProgress.total} checked. Will resume next time.{/}`);
     }
-    await client.disconnect();
+
+    if (writer) {
+      try { writer.end(); } catch {}
+    }
+    client.disconnect();
     app.destroy();
     process.exit(0);
   }

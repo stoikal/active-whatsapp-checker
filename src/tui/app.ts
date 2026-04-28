@@ -117,7 +117,7 @@ export class App {
         border: { type: 'line' },
         style: {
           border: { fg: 'green' },
-          selected: { bg: 'blue', fg: 'white' },
+          selected: { bg: 'grey', fg: 'white' },
         },
         label: ' Select CSV File ',
         keys: true,
