@@ -105,9 +105,12 @@ async function main() {
       const allPhones: string[] = [];
       const normalizedMap = new Map<string, ParsedRow>();
 
+      let errors = 0;
+
       for (const row of rows) {
         const norm = normalizePhone(row.phone, row.countryCode);
         if (norm.error) {
+          errors++;
           app.addResult(row.phone, 'error', norm.error, '');
           continue;
         }
@@ -123,9 +126,9 @@ async function main() {
       const headers = Object.keys(rows[0].raw);
       const progress = loadProgress(filePath);
       const checkedSet = new Set<string>(progress?.checkedPhones ?? []);
-      let active = progress?.active ?? 0;
-      let inactive = progress?.inactive ?? 0;
-      let errors = progress?.errors ?? 0;
+      const active = progress?.active ?? 0;
+      const inactive = progress?.inactive ?? 0;
+      errors += progress?.errors ?? 0;
       let outputPath: string;
 
       if (progress) {
