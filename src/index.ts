@@ -126,8 +126,8 @@ async function main() {
       const headers = Object.keys(rows[0].raw);
       const progress = loadProgress(filePath);
       const checkedSet = new Set<string>(progress?.checkedPhones ?? []);
-      const active = progress?.active ?? 0;
-      const inactive = progress?.inactive ?? 0;
+      let active = progress?.active ?? 0;
+      let inactive = progress?.inactive ?? 0;
       errors += progress?.errors ?? 0;
       let outputPath: string;
 

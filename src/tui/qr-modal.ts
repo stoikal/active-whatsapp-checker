@@ -9,8 +9,8 @@ export class QRModal {
       parent,
       top: 'center',
       left: 'center',
-      width: '60%',
-      height: '80%',
+      width: '70%',
+      height: '90%',
       border: { type: 'line' },
       style: {
         border: { fg: 'cyan' },
@@ -32,6 +32,7 @@ export class QRModal {
     const content = `{cyan-fg}${qrAscii}{/}\n\n{white-fg}Open WhatsApp > Settings > Linked Devices{/}\n{white-fg}Tap "Link a device" and scan this QR code{/}\n\n{yellow-fg}Press any key to close when scanned{/}`;
     this.box.setContent(content);
     this.box.show();
+    this.box.setFront();
     this.box.focus();
     this.box.screen.render();
   }

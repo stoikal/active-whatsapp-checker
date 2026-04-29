@@ -28,8 +28,8 @@ export class App {
     });
 
     this.dashboard = new Dashboard(this.screen);
-    this.qrModal = new QRModal(this.screen);
     this.logPanel = new LogPanel(this.screen);
+    this.qrModal = new QRModal(this.screen);
 
     this.setupKeys();
     this.render();
